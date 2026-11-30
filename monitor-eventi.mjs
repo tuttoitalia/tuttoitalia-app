@@ -306,8 +306,13 @@ async function raccogli(watchlist, fonti, salvate, esiti, oggi) {
   const accesa = (nome) => !spente.has(nome) && (!presenti || presenti.has(nome));
   const ora = () => new Date().toISOString();
 
-  // 0) Siti generici: una volta al giorno, estrazione con Claude
-  for (const f of fonti.filter((x) => daControllare(x))) {
+  // 0) Siti generici: una volta al giorno, estrazione con Claude.
+  // Spenti dal 30.11.2026 (niente spese per l'API di Claude oltre l'abbonamento): il
+  // workflow non passa piu' ANTHROPIC_API_KEY e qui si saltano. Per riaccenderli basta
+  // rimettere la variabile in monitor-eventi.yml.
+  const sitiDaLeggere = process.env.ANTHROPIC_API_KEY ? fonti.filter((x) => daControllare(x)) : [];
+  if (!process.env.ANTHROPIC_API_KEY) console.log('  · siti generici: spenti (nessuna ANTHROPIC_API_KEY)');
+  for (const f of sitiDaLeggere) {
     try {
       const ev = await leggiSito(f, oggi);
       console.log(`  · ${f.id}: ${ev.length} eventi (sito)`);
