@@ -21,7 +21,7 @@ const SUPA_URL = process.env.SUPABASE_URL;
 const SUPA_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const DRY_RUN = ['1', 'true'].includes(String(process.env.DRY_RUN));
 const LIMIT = process.env.FONTI_LIMIT ? parseInt(process.env.FONTI_LIMIT, 10) : null;
-const MODEL = process.env.FONTI_MODEL || 'claude-opus-5-5';
+const MODEL = process.env.FONTI_MODEL || 'claude-sonnet-5-5';
 
 if (!ANTHROPIC_KEY || !SUPA_URL || !SUPA_KEY) {
   console.error('✗ Missing env: ANTHROPIC_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY');

@@ -16,9 +16,14 @@ const SUPA_URL = process.env.SUPABASE_URL;
 const SUPA_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const DRY_RUN = ['1', 'true'].includes(String(process.env.DRY_RUN));
 const MODEL = process.env.OPP_MODEL || 'claude-sonnet-5-5';
+// Modalità abbonamento: la ricerca la fa una sessione Claude Code (abbonamento,
+// niente crediti API) che salva l'array JSON in un file; lo script lo importa
+// soltanto. `node opportunita-search.mjs --prompt` stampa il prompt da usare.
+const DA_FILE = process.env.OPP_DA_FILE;
+const SOLO_PROMPT = process.argv.includes('--prompt');
 
-if (!ANTHROPIC_KEY || !SUPA_URL || !SUPA_KEY) {
-  console.error('✗ Missing env: ANTHROPIC_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY');
+if (!SOLO_PROMPT && (!SUPA_URL || !SUPA_KEY || (!DA_FILE && !ANTHROPIC_KEY))) {
+  console.error('✗ Missing env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY e ANTHROPIC_API_KEY (oppure OPP_DA_FILE)');
   process.exit(1);
 }
 
@@ -164,8 +169,11 @@ async function inserisci(righe) {
 }
 
 (async () => {
-  console.log(`▸ Ricerca opportunità (${oggi}, modello ${MODEL})${DRY_RUN ? ' [DRY_RUN]' : ''}`);
-  const raw = await cercaLead();
+  if (SOLO_PROMPT) { console.log(PROMPT); return; }
+  console.log(`▸ Ricerca opportunità (${oggi}, ${DA_FILE ? `da file ${DA_FILE}` : `modello ${MODEL}`})${DRY_RUN ? ' [DRY_RUN]' : ''}`);
+  const raw = DA_FILE
+    ? JSON.parse((await import('node:fs')).readFileSync(DA_FILE, 'utf8').match(/\[[\s\S]*\]/)[0])
+    : await cercaLead();
   const tutte = normalizza(raw);
   // Scarta quelle già in tabella (per dedup_key o per fonte già presente).
   const { keys, fonti, entita: entitaViste } = await giaPresenti();

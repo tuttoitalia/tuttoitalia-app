@@ -2,7 +2,7 @@ name: Ricerca Opportunità Business
 
 on:
   schedule:
-    - cron: '0 10 * * *'   # Ogni giorno 10:00 UTC = 12:00 Europe/Zurich (estate). In inverno cade alle 11:00 locali.
+    - cron: '0 10 * * 1,4'   # Lunedi e giovedi 10:00 UTC (prima ogni giorno): meno crediti API.
   workflow_dispatch:        # Esecuzione manuale dal tab Actions
     inputs:
       dry_run:
