@@ -28,7 +28,10 @@ if (!SOLO_PROMPT && (!SUPA_URL || !SUPA_KEY || (!DA_FILE && !ANTHROPIC_KEY))) {
 }
 
 const oggi = new Date().toISOString().slice(0, 10);
-const supaHeaders = { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}`, 'Content-Type': 'application/json' };
+// Nelle sessioni cloud la chiave la mette il proxy nell'header apikey (SUPABASE_SERVICE_ROLE_KEY=proxy-injected):
+// in quel caso niente Authorization, che conterrebbe il segnaposto.
+const supaHeaders = { apikey: SUPA_KEY, 'Content-Type': 'application/json',
+  ...(SUPA_KEY === 'proxy-injected' ? {} : { Authorization: `Bearer ${SUPA_KEY}` }) };
 const slug = (s) => (s || '').toString().toLowerCase().normalize('NFD')
   .replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 

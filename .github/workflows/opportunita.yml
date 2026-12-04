@@ -1,8 +1,8 @@
 name: Ricerca Opportunità Business
 
 on:
-  schedule:
-    - cron: '0 10 * * 1,4'   # Lunedi e giovedi 10:00 UTC (prima ogni giorno): meno crediti API.
+  # Niente cron: la ricerca la fa l'attivita' programmata di Claude Code (abbonamento,
+  # lunedi e giovedi) con OPP_DA_FILE. Qui resta solo l'avvio a mano, che usa l'API.
   workflow_dispatch:        # Esecuzione manuale dal tab Actions
     inputs:
       dry_run:
