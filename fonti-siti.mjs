@@ -20,7 +20,10 @@ const SUPA_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const ANTHROPIC = process.env.ANTHROPIC_API_KEY;
 // Sonnet e non Haiku: Haiku segnava come italiani pianisti svizzeri e
 // orchestre ginevrine (prova del 20.11.2026). Gira una volta al giorno per sito.
-const MODELLO = 'claude-sonnet-5-5';
+// Haiku: estrarre eventi da una pagina e' un compito semplice, costa ~20 volte meno di Sonnet
+const MODELLO = process.env.SITI_MODELLO || 'claude-haiku-5-5';
+// Ogni quanti giorni si rilegge un sito (prima: ogni giorno)
+const GIORNI_SITI = Number(process.env.GIORNI_SITI) || 2;
 const supaHeaders = { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}`, 'Content-Type': 'application/json' };
 
 // Fonti iniziali: valgono finche' la riga in impostazioni non esiste.
@@ -63,7 +66,7 @@ export async function salvaEsiti(esiti) {
   if (!r.ok) console.error(`  ✗ esiti fonti non salvati: ${r.status}`);
 }
 
-// Un sito si controlla una volta al giorno: al primo giro dopo le 5 UTC, oppure
+// Un sito si controlla ogni GIORNI_SITI giorni: al primo giro dopo le 5 UTC, oppure
 // subito se non e' mai stato controllato o se l'ultimo tentativo e' fallito
 // (al massimo un nuovo tentativo ogni 3 ore).
 export function daControllare(f, adesso = new Date()) {
@@ -73,7 +76,8 @@ export function daControllare(f, adesso = new Date()) {
   if (!u?.data) return true;
   const ore = (adesso - new Date(u.data)) / 3600000;
   if (u.esito === 'errore') return ore >= 3;
-  return u.data.slice(0, 10) < adesso.toISOString().slice(0, 10) && adesso.getUTCHours() >= 5;
+  const giorni = (Date.parse(adesso.toISOString().slice(0, 10)) - Date.parse(u.data.slice(0, 10))) / 86400000;
+  return giorni >= GIORNI_SITI && adesso.getUTCHours() >= 5;
 }
 
 const testoDa = (html) => html
@@ -148,7 +152,7 @@ async function estraiConClaude(testo, url, oggi) {
     body: JSON.stringify({
       model: MODELLO,
       max_tokens: 16000,
-      thinking: { type: 'between_tools' },
+      output_config: { effort: 'low' },
       system: ISTRUZIONI,
       messages: [{ role: 'user', content: `OGGI: ${oggi}\nPAGINA: ${url}\n\n${testo}` }],
     }),
