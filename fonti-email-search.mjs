@@ -23,13 +23,22 @@ const DRY_RUN = ['1', 'true'].includes(String(process.env.DRY_RUN));
 const LIMIT = process.env.FONTI_LIMIT ? parseInt(process.env.FONTI_LIMIT, 10) : null;
 const MODEL = process.env.FONTI_MODEL || 'claude-sonnet-5-5';
 
-if (!ANTHROPIC_KEY || !SUPA_URL || !SUPA_KEY) {
-  console.error('✗ Missing env: ANTHROPIC_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY');
+// Modalità abbonamento (dal 7.12.2026): la ricerca la fa una sessione Claude Code.
+//   node fonti-email-search.mjs elenco          fonti senza email + regole (per la sessione)
+//   node fonti-email-search.mjs importa <file>  verifica e scrive i risultati
+// Il file: [{"id", "email", "tipo_email", "sito", "telefono", "fonte_url", "affidabilita",
+//            "nota", "citazione": "riga della pagina, copiata alla lettera, che contiene l'email"}]
+const [CMD, ARG] = process.argv.slice(2);
+
+if (!SUPA_URL || !SUPA_KEY || (!CMD && !ANTHROPIC_KEY)) {
+  console.error('✗ Missing env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY e ANTHROPIC_API_KEY (o i comandi elenco/importa)');
   process.exit(1);
 }
 
 const oggi = new Date().toISOString().slice(0, 10);
-const supaHeaders = { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}`, 'Content-Type': 'application/json' };
+// Nelle sessioni cloud la chiave la mette il proxy nell'header apikey (valore segnaposto proxy-injected)
+const supaHeaders = { apikey: SUPA_KEY, 'Content-Type': 'application/json',
+  ...(SUPA_KEY === 'proxy-injected' ? {} : { Authorization: `Bearer ${SUPA_KEY}` }) };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function prompt(f) {
@@ -142,7 +151,49 @@ async function aggiorna(f, v) {
   if (!r.ok) throw new Error(`aggiornamento ${r.status}: ${(await r.text()).slice(0, 200)}`);
 }
 
+// Testo "letto" per la rete di sicurezza in modalità sessione: la citazione che la
+// sessione ha copiato dalla pagina e, se la rete lo permette, la pagina stessa.
+// Se la pagina si apre e l'email non c'è, la citazione non basta.
+async function lettoDaSessione(o) {
+  const citazione = String(o.citazione || '').toLowerCase();
+  const email = String(o.email || '').toLowerCase();
+  if (!o.fonte_url || !email) return '';
+  try {
+    const r = await fetch(o.fonte_url, { signal: AbortSignal.timeout(20000) });
+    if (r.ok) {
+      const pagina = (await r.text()).toLowerCase().replace(/&#64;|&#x40;|\[at\]|\(at\)/g, '@');
+      return pagina.includes(email) ? pagina : '';
+    }
+  } catch {}
+  return citazione;
+}
+
+async function importa(file) {
+  const fs = await import('node:fs');
+  const risultati = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const fonti = new Map((await fontiSenzaEmail()).map((f) => [String(f.id), f]));
+  const conteggio = {};
+  for (const o of risultati) {
+    const f = fonti.get(String(o.id));
+    if (!f) { console.log(`   ? id ${o.id}: non fra le fonti senza email, saltata`); continue; }
+    const v = valuta(f, { out: o, letto: await lettoDaSessione(o) });
+    conteggio[v.esito] = (conteggio[v.esito] || 0) + 1;
+    console.log(`   · ${f.nome}: ${v.esito}${v.email || v.email_stampa ? ` → ${v.email || v.email_stampa}` : ''}${v.fonte_url ? ` (${v.fonte_url})` : ''}`);
+    if (!DRY_RUN) await aggiorna(f, v);
+  }
+  console.log(`✓ Fatto: ${Object.entries(conteggio).map(([k, n]) => `${k} ${n}`).join(', ') || 'niente'}${DRY_RUN ? ' (DRY_RUN: niente scritto)' : ''}`);
+}
+
 (async () => {
+  if (CMD === 'elenco') {
+    const fonti = await fontiSenzaEmail();
+    console.log(`${fonti.length} fonti senza email. Per ognuna segui queste regole (il testo vale per tutte, cambia solo la scheda):\n`);
+    console.log(prompt({ nome: '<vedi scheda>', tipo: 'ente' }).split('Rispondi ESCLUSIVAMENTE')[0]);
+    console.log('Per ogni fonte aggiungi "id" (dalla scheda) e "citazione": la riga della pagina, copiata alla lettera, che contiene l\'email.\n');
+    console.log(JSON.stringify(fonti.map(({ id, nome, tipo, prodotto, regione, citta, sito, note }) => ({ id, nome, tipo, prodotto, regione, citta, sito, note })), null, 2));
+    return;
+  }
+  if (CMD === 'importa' && ARG) return importa(ARG);
   console.log(`▸ Email mancanti delle Fonti foto (${oggi}, modello ${MODEL})${DRY_RUN ? ' [DRY_RUN]' : ''}`);
   const fonti = await fontiSenzaEmail();
   console.log(`  ${fonti.length} fonti senza email`);
