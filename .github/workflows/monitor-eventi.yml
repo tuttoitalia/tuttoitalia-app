@@ -2,7 +2,7 @@ name: Monitor Eventi Agenzie
 
 on:
   schedule:
-    - cron: '0 * * * *'   # Ogni ora (UTC). GitHub può ritardare di qualche minuto sotto carico.
+    - cron: '23 * * * *'   # Ogni ora al minuto 23 (UTC): allo scoccare dell'ora GitHub e' sovraccarico e salta molte esecuzioni (dic. 2026: 1-3 al giorno invece di 24).
   workflow_dispatch:        # Esecuzione manuale dal tab Actions
     inputs:
       dry_run:
