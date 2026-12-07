@@ -3,6 +3,7 @@ name: Fonti foto, email mancanti
 # Cerca sui siti ufficiali le email delle fonti foto (consorzi, enti, fotografi) che
 # ancora non ce l'hanno e le scrive nel pannello (my.tuttoitalia.ch/admin/fonti-foto).
 # Solo a mano dal tab Actions: non invia nessuna email, riempie solo i campi vuoti.
+# Usa l'API (a pagamento): di norma si avvia invece l'attivita' Claude Code "Email fonti foto" (abbonamento).
 
 on:
   workflow_dispatch:
