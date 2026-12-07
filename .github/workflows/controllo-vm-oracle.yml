@@ -6,7 +6,7 @@ name: Controllo VM Oracle
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '11,41 * * * *'   # ogni 30 minuti, fuori dall'ora piena (GitHub sovraccarico allo :00)
   workflow_dispatch:
 
 permissions:

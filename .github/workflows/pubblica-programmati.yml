@@ -2,7 +2,7 @@ name: Pubblica articoli programmati
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '7,22,37,52 * * * *'   # riserva: il giro vero ogni 15 minuti lo fa il crontab di Hostpoint (x-cron-key)
   workflow_dispatch:
     inputs:
       dry_run:
