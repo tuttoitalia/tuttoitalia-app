@@ -18,13 +18,17 @@ import { fetchT, cittaSvizzera, ticketcorner, pertinente } from './fonti.mjs';
 const SUPA_URL = process.env.SUPABASE_URL;
 const SUPA_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const ANTHROPIC = process.env.ANTHROPIC_API_KEY;
-// Sonnet e non Haiku: Haiku segnava come italiani pianisti svizzeri e
-// orchestre ginevrine (prova del 20.11.2026). Gira una volta al giorno per sito.
-// Haiku: estrarre eventi da una pagina e' un compito semplice, costa ~20 volte meno di Sonnet
+// Dal 7.12.2026 l'estrazione la fa di norma una sessione Claude Code programmata
+// (abbonamento, siti-sessione.mjs) e il monitor legge i risultati da Supabase.
+// La chiamata API qui sotto resta solo per SITI_DA_SESSIONE=0.
+// Attenzione: Haiku segnava come italiani pianisti svizzeri e orchestre ginevrine
+// (prova del 20.11.2026); se si torna all'API meglio SITI_MODELLO=claude-sonnet-5-5.
 const MODELLO = process.env.SITI_MODELLO || 'claude-haiku-5-5';
 // Ogni quanti giorni si rilegge un sito (prima: ogni giorno)
 const GIORNI_SITI = Number(process.env.GIORNI_SITI) || 2;
-const supaHeaders = { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}`, 'Content-Type': 'application/json' };
+// Nelle sessioni cloud la chiave la mette il proxy nell'header apikey (valore segnaposto proxy-injected)
+const supaHeaders = { apikey: SUPA_KEY, 'Content-Type': 'application/json',
+  ...(SUPA_KEY === 'proxy-injected' ? {} : { Authorization: `Bearer ${SUPA_KEY}` }) };
 
 // Fonti iniziali: valgono finche' la riga in impostazioni non esiste.
 export const FONTI_PREDEFINITE = [
@@ -119,7 +123,7 @@ async function conBrowser(url) {
   }
 }
 
-async function scaricaTesto(url) {
+export async function scaricaTesto(url) {
   const r = await fetchT(url, { headers: { 'Accept-Language': 'it,fr;q=0.8,de;q=0.7,en;q=0.6' } }, 30000);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   let testo = testoDa(await r.text());
@@ -132,7 +136,7 @@ async function scaricaTesto(url) {
   return testo.slice(0, 60000);
 }
 
-const ISTRUZIONI = `Estrai dal testo di una pagina web gli eventi (concerti, spettacoli, teatro, comici, opera, festival) con una data precisa.
+export const ISTRUZIONI = `Estrai dal testo di una pagina web gli eventi (concerti, spettacoli, teatro, comici, opera, festival) con una data precisa.
 Rispondi SOLO con JSON: {"eventi":[{"artista":"...","nome":"titolo completo","data":"AAAA-MM-GG","ora":"HH:MM o null","citta":"...","venue":"sala o null","paese":"nome del paese in italiano o null","ticket_url":"link assoluto o null","img":"link assoluto immagine o null","descrizione":"max 300 caratteri o null","italiano":true/false}]}
 Regole:
 - Una riga per ogni data: un tour con tre date sono tre eventi.
@@ -203,6 +207,11 @@ export async function leggiSito(f, oggi) {
       grezzi = grezzi.concat(secondo.eventi);
     }
   }
+  return normalizzaEventi(grezzi, f);
+}
+
+// Dagli eventi grezzi (JSON di Claude) agli eventi nel formato del monitor
+export function normalizzaEventi(grezzi, f) {
   return grezzi
     .filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(e.data || ''))
     .map((e) => {
@@ -225,4 +234,24 @@ export async function leggiSito(f, oggi) {
         tuttiItaliani: !!f.tutti_italiani,
       };
     });
+}
+
+// ─── Eventi estratti dalla sessione Claude Code (abbonamento) ───
+// impostazioni.eventi_siti = { perFonte: { <id>: { data, eventi: [...normalizzati] } } }
+// Il monitor orario li rilegge a ogni giro: i doppioni li ferma la coda proposte.
+export async function leggiEventiSessione() {
+  const r = await fetchT(`${SUPA_URL}/rest/v1/impostazioni?select=valore&chiave=eq.eventi_siti`, { headers: supaHeaders });
+  if (!r.ok) return {};
+  const righe = await r.json();
+  return righe[0]?.valore?.perFonte || {};
+}
+
+export async function salvaEventiSessione(perFonteNuovi) {
+  const perFonte = { ...(await leggiEventiSessione()), ...perFonteNuovi };
+  const r = await fetchT(`${SUPA_URL}/rest/v1/impostazioni?on_conflict=chiave`, {
+    method: 'POST',
+    headers: { ...supaHeaders, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ chiave: 'eventi_siti', valore: { perFonte } }),
+  });
+  if (!r.ok) throw new Error(`eventi_siti non salvati: ${r.status} ${(await r.text()).slice(0, 200)}`);
 }
