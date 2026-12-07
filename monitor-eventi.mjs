@@ -24,7 +24,10 @@ import {
   FONTI_CATALOGO, FONTI_WATCHLIST, pertinente, cittaSvizzera,
   mononomeIsolato, isPacchetto, fetchT, withRetry,
 } from './fonti.mjs';
-import { leggiFonti, salvaEsiti, daControllare, leggiSito } from './fonti-siti.mjs';
+import { leggiFonti, salvaEsiti, daControllare, leggiSito, leggiEventiSessione } from './fonti-siti.mjs';
+// Siti generici: di norma li legge la sessione Claude Code programmata (abbonamento,
+// siti-sessione.mjs); SITI_DA_SESSIONE=0 torna all'estrazione via API.
+const SITI_DA_SESSIONE = process.env.SITI_DA_SESSIONE !== '0';
 
 const SUPA_URL = process.env.SUPABASE_URL;
 const SUPA_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -306,8 +309,18 @@ async function raccogli(watchlist, fonti, salvate, esiti, oggi) {
   const accesa = (nome) => !spente.has(nome) && (!presenti || presenti.has(nome));
   const ora = () => new Date().toISOString();
 
-  // 0) Siti generici: una volta al giorno, estrazione con Claude
-  for (const f of fonti.filter((x) => daControllare(x))) {
+  // 0a) Siti generici letti dalla sessione Claude Code: eventi salvati in Supabase
+  if (SITI_DA_SESSIONE) {
+    const perFonte = await leggiEventiSessione().catch((e) => { console.error(`  ✗ eventi_siti: ${e.message}`); return {}; });
+    for (const f of fonti.filter((x) => x.tipo === 'sito' && x.attiva !== false)) {
+      const ev = (perFonte[f.id]?.eventi || []).map((e) => ({ ...e, tuttiItaliani: !!f.tutti_italiani }));
+      if (ev.length) console.log(`  · ${f.id}: ${ev.length} eventi (sito, letto il ${String(perFonte[f.id].data).slice(0, 10)})`);
+      tutti.push(...ev);
+    }
+  }
+
+  // 0b) Siti generici con estrazione via API (solo con SITI_DA_SESSIONE=0)
+  for (const f of fonti.filter((x) => !SITI_DA_SESSIONE && daControllare(x))) {
     try {
       const ev = await leggiSito(f, oggi);
       console.log(`  · ${f.id}: ${ev.length} eventi (sito)`);
