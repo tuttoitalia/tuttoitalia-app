@@ -9,3 +9,4 @@ node_modules/
 # Log e file di sistema
 *.log
 .DS_Store
+articolo-agenzia.json
