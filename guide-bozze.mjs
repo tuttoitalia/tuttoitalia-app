@@ -1,38 +1,39 @@
 // ============================================================
 // guide-bozze.mjs: bozze delle guide pratiche dei servizi TuttoItalia
 // ============================================================
-// Prende dalla scaletta (tabella `guide`) le guide in stato "bozza" ancora
-// senza testo, dei servizi "in_preparazione" o "lanciato", e chiede a Claude
-// (tool web_search) di scriverle partendo da fonti ufficiali. La guida passa
-// a "in_revisione": una persona la controlla e la pubblica dal pannello.
-// Da qui non si pubblica mai nulla.
+// Le bozze le scrive un'attivita' programmata di Claude Code (abbonamento,
+// niente crediti API). Questo script le da' gli attrezzi e salva i testi:
+//
+//   node guide-bozze.mjs istruzioni      regole di scrittura e formato del file
+//   node guide-bozze.mjs elenco          prossime guide della scaletta (JSON)
+//   node guide-bozze.mjs importa <file>  salva le bozze e le passa a "in_revisione"
+//
+// Prende le guide in stato "bozza" ancora senza testo dei servizi
+// "in_preparazione" o "lanciato". Scarta le bozze senza fonti o troppo corte.
+// Una persona controlla e pubblica dal pannello: da qui non si pubblica nulla.
 //
 // Struttura delle tabelle: supabase/servizi.sql
-// Env: ANTHROPIC_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+// Env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (nel cloud: proxy-injected)
 // Flag: DRY_RUN=1 -> non scrive; GUIDE_PER_GIRO (default 2); GUIDA=<slug> per una sola
 // ============================================================
 
-const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY;
+import fs from 'node:fs';
+
 const SUPA_URL = process.env.SUPABASE_URL;
 const SUPA_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const DRY_RUN = ['1', 'true'].includes(String(process.env.DRY_RUN));
-const MODEL = process.env.GUIDE_MODEL || 'claude-sonnet-5-5';
 const PER_GIRO = Math.max(1, Number(process.env.GUIDE_PER_GIRO) || 2);
 const SOLO = (process.env.GUIDA || '').trim();
+const [cmd, arg] = process.argv.slice(2);
 
-if (!ANTHROPIC_KEY || !SUPA_URL || !SUPA_KEY) {
-  console.error('✗ Missing env: ANTHROPIC_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY');
-  process.exit(1);
-}
-
-const oggi = new Date().toISOString().slice(0, 10);
 const traUnAnno = new Date(Date.now() + 365 * 864e5).toISOString().slice(0, 10);
-const supaHeaders = { apikey: SUPA_KEY, Authorization: `Bearer ${SUPA_KEY}`, 'Content-Type': 'application/json' };
+// Nelle sessioni cloud la chiave la mette il proxy nell'header apikey: niente Authorization.
+const supaHeaders = { apikey: SUPA_KEY, 'Content-Type': 'application/json',
+  ...(SUPA_KEY === 'proxy-injected' ? {} : { Authorization: `Bearer ${SUPA_KEY}` }) };
 const supa = (path, opts = {}) =>
   fetch(`${SUPA_URL}/rest/v1/${path}`, { ...opts, headers: { ...supaHeaders, ...(opts.headers || {}) } });
 
-// Istruzioni fisse nel system (in cache); la guida del giro va nel messaggio.
-const SYSTEM = `Scrivi guide pratiche per TuttoItalia (tuttoitalia.ch), il portale degli italiani all'estero. Il lettore è un italiano che vive nel paese indicato, spesso da poco: vuole sapere cosa fare, entro quando e a chi rivolgersi.
+const ISTRUZIONI = `Scrivi guide pratiche per TuttoItalia (tuttoitalia.ch), il portale degli italiani all'estero. Il lettore è un italiano che vive nel paese indicato, spesso da poco: vuole sapere cosa fare, entro quando e a chi rivolgersi. Scrivi una guida per ogni voce che ti dà "elenco", seguendo titolo e traccia.
 
 Metodo:
 - Cerca sul web e apri le fonti UFFICIALI (amministrazioni federali e cantonali, enti pubblici, consolati, INPS, Agenzia delle Entrate). Siti privati solo come appoggio, mai come unica fonte di una regola.
@@ -40,44 +41,10 @@ Metodo:
 - Se una regola è incerta o cambiata di recente, scrivilo in chiaro invece di indovinare.
 - Non dare consulenza personale: chiudi indicando quando conviene rivolgersi a un professionista.
 
-Stile: italiano semplice, frasi brevi, parla al lettore con il "tu". Struttura in markdown: un paragrafo iniziale che risponde subito, poi sezioni con titoli "##", elenchi solo per passi o voci parallele, tabelle dove ci sono dati per regione. Lunghezza 600-1200 parole. Niente emoji. Non usare mai il trattino lungo (U+2014). Mai una virgola subito prima o subito dopo "e".
+Stile: italiano semplice, frasi brevi, parla al lettore con il "tu". Struttura in markdown: un paragrafo iniziale che risponde subito, poi sezioni con titoli "##", elenchi solo per passi o voci parallele, tabelle dove ci sono dati per regione. Lunghezza 600-1200 parole. Niente emoji. Mai il trattino lungo (U+2014). Mai una virgola subito prima o subito dopo "e".
 
-Rispondi ESCLUSIVAMENTE con un oggetto JSON (nessun testo prima o dopo, nessun blocco di codice):
-{"sommario": "una o due frasi per l'anteprima", "corpo": "la guida in markdown", "fonti": ["url di ogni pagina ufficiale usata"], "regioni": ["sigle delle regioni o cantoni a cui si applica"] oppure null se vale per tutto il paese, "dubbi": "cosa il revisore deve controllare con più attenzione, o null"}`;
-
-async function callAnthropic(messages) {
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: MODEL,
-      max_tokens: 16000,
-      system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
-      tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 15 }],
-      cache_control: { type: 'ephemeral' },
-      messages,
-    }),
-  });
-  if (!r.ok) throw new Error(`Anthropic ${r.status}: ${(await r.text()).slice(0, 300)}`);
-  return r.json();
-}
-
-async function scrivi(guida, paese) {
-  const messages = [{
-    role: 'user',
-    content: `Oggi è ${oggi}. Paese: ${paese}. Servizio: ${guida.servizi.nome}.\nTitolo: ${guida.titolo}\nCosa deve coprire: ${guida.traccia || guida.titolo}`,
-  }];
-  let data;
-  for (let i = 0; i < 10; i++) {   // pause_turn: si riprende finche' il modello chiude
-    data = await callAnthropic(messages);
-    if (data.stop_reason !== 'pause_turn') break;
-    messages.push({ role: 'assistant', content: data.content });
-  }
-  const testo = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
-  const m = testo.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error(`nessun oggetto JSON (stop_reason=${data.stop_reason})`);
-  return JSON.parse(m[0]);
-}
+Scrivi un file JSON con una chiave per ogni slug ricevuto:
+{"<slug>": {"sommario": "una o due frasi per l'anteprima", "corpo": "la guida in markdown", "fonti": ["url di ogni pagina ufficiale usata"], "regioni": ["sigle delle regioni o cantoni a cui si applica"] oppure null se vale per tutto il paese, "dubbi": "cosa il revisore deve controllare con più attenzione, o null"}}`;
 
 // Rete di sicurezza sui testi: niente trattino lungo, niente virgola attaccata a "e".
 const EM = String.fromCharCode(0x2014);
@@ -110,34 +77,61 @@ function valida(out) {
   };
 }
 
-(async () => {
-  console.log(`▸ Bozze guide (${oggi}, modello ${MODEL})${DRY_RUN ? ' [DRY_RUN]' : ''}`);
-  let q = 'guide?select=id,slug,titolo,traccia,paesi,servizi!inner(nome,stato)'
-    + '&stato=eq.bozza&corpo=is.null&servizi.stato=in.(in_preparazione,lanciato)&order=created_at';
-  if (SOLO) q = `guide?select=id,slug,titolo,traccia,paesi,servizi!inner(nome,stato)&slug=eq.${encodeURIComponent(SOLO)}`;
+async function daScrivere() {
+  const campi = 'select=id,slug,titolo,traccia,paesi,servizi!inner(nome,stato)';
+  const q = SOLO
+    ? `guide?${campi}&slug=eq.${encodeURIComponent(SOLO)}&stato=eq.bozza`
+    : `guide?${campi}&stato=eq.bozza&corpo=is.null&servizi.stato=in.(in_preparazione,lanciato)&order=created_at`;
   const r = await supa(q);
-  // Tabelle non ancora create: si esce senza errore.
-  if (r.status === 404 || r.status === 400) { console.log('  tabelle dei servizi assenti: esegui supabase/servizi.sql. Esco.'); return; }
+  if (r.status === 404) throw new Error('tabella guide mancante: esegui supabase/servizi.sql');
   if (!r.ok) throw new Error(`lettura guide ${r.status}: ${(await r.text()).slice(0, 200)}`);
-  const guide = (await r.json()).slice(0, SOLO ? 1 : PER_GIRO);
-  if (!guide.length) { console.log('  nessuna guida da scrivere. Esco.'); return; }
+  return (await r.json()).slice(0, SOLO ? 1 : PER_GIRO);
+}
 
+async function elenco() {
+  return (await daScrivere()).map((g) => ({
+    slug: g.slug,
+    titolo: g.titolo,
+    traccia: g.traccia || g.titolo,
+    servizio: g.servizi.nome,
+    paese: (g.paesi && g.paesi.length === 1) ? (NOMI_PAESE[g.paesi[0]] || g.paesi[0])
+      : 'qualunque paese (pratiche verso l\'Italia)',
+  }));
+}
+
+async function importa(file) {
+  const dati = JSON.parse(fs.readFileSync(file, 'utf8').match(/\{[\s\S]*\}/)[0]);
   let scritte = 0;
-  for (const g of guide) {
-    const paese = (g.paesi && g.paesi.length === 1) ? (NOMI_PAESE[g.paesi[0]] || g.paesi[0]) : 'qualunque paese (pratiche verso l\'Italia)';
-    console.log(`  · ${g.slug} (${paese})`);
+  for (const [slugGuida, out] of Object.entries(dati)) {
+    const r = await supa(`guide?select=id,stato&slug=eq.${encodeURIComponent(slugGuida)}`);
+    if (!r.ok) throw new Error(`lettura guida ${r.status}`);
+    const [g] = await r.json();
+    if (!g) { console.warn(`  ? ${slugGuida}: non e' in scaletta, saltata`); continue; }
+    if (g.stato !== 'bozza') { console.warn(`  ? ${slugGuida}: e' gia' ${g.stato}, non la tocco`); continue; }
     let riga;
     try {
-      riga = valida(await scrivi(g, paese));
+      riga = valida(out || {});
     } catch (e) {
-      console.error(`    ✗ ${e.message}`);
-      continue;   // una guida che fallisce non blocca le altre
+      console.error(`  ✗ ${slugGuida}: ${e.message}`);
+      continue;   // una guida che non regge non blocca le altre
     }
-    console.log(`    ${riga.corpo.split(/\s+/).length} parole, ${riga.fonti.length} fonti`);
-    if (DRY_RUN) { console.log(riga.corpo.slice(0, 600) + '\n    …'); continue; }
+    console.log(`  · ${slugGuida}: ${riga.corpo.split(/\s+/).length} parole, ${riga.fonti.length} fonti`);
+    if (DRY_RUN) continue;
     const up = await supa(`guide?id=eq.${g.id}&stato=eq.bozza`, { method: 'PATCH', body: JSON.stringify(riga) });
     if (!up.ok) throw new Error(`aggiornamento guida ${up.status}: ${(await up.text()).slice(0, 200)}`);
     scritte++;
   }
   console.log(DRY_RUN ? '  DRY_RUN: niente scritto.' : `✓ Fatto: guide passate in revisione: ${scritte}`);
+}
+
+(async () => {
+  if (cmd === 'istruzioni') return console.log(ISTRUZIONI);
+  if (!SUPA_URL || !SUPA_KEY) {
+    console.error('✗ Missing env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY');
+    process.exit(1);
+  }
+  if (cmd === 'elenco') return console.log(JSON.stringify(await elenco(), null, 2));
+  if (cmd === 'importa' && arg) return importa(arg);
+  console.error('Uso: node guide-bozze.mjs istruzioni | elenco | importa <file>');
+  process.exit(1);
 })().catch((e) => { console.error('✗', e.message); process.exit(1); });
